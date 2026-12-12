@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>The Muu · จุดธูปขอหวย (ตัวอย่าง)</title>
+<style>
+:root{--ink:#f3ece0;--muted:#b9ad9a;--gold:#e2b75a;--red:#c4161c}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0f0b08;color:var(--ink);font-family:"Noto Sans Thai","Leelawadee UI",Sukhumvit Set,Tahoma,sans-serif}
+.app{max-width:520px;margin:0 auto;min-height:100%;display:flex;flex-direction:column}
+header{padding:20px 20px 4px;text-align:center}
+h1{margin:0;font-size:26px;font-weight:700;letter-spacing:.2px}
+.sub{margin:6px 0 0;color:var(--muted);font-size:15px;line-height:1.5}
+.stage{position:relative;flex:1;min-height:420px}
+#c{position:absolute;inset:0;display:block;width:100%;height:100%;touch-action:manipulation}
+.bar{padding:10px 20px 22px;display:flex;flex-direction:column;align-items:center;gap:10px}
+button{font:inherit;cursor:pointer;border:0}
+.light{min-width:240px;min-height:52px;border-radius:26px;font-size:19px;font-weight:700;color:#2a1405;
+ background:linear-gradient(180deg,#f7d58a,#d9a441);box-shadow:0 0 0 1px rgba(255,220,150,.5),0 8px 30px rgba(230,150,40,.35)}
+.light:disabled{background:#2b231c;color:#8d806e;box-shadow:0 0 0 1px #3a3027;cursor:default}
+.hint{color:var(--muted);font-size:14px;text-align:center;min-height:21px;line-height:1.5}
+.tools{display:flex;gap:16px;font-size:13px}
+.tools button{background:none;color:#8d806e;text-decoration:underline;padding:6px 2px;min-height:32px}
+.lens{position:fixed;inset:0;background:rgba(8,6,4,.86);display:none;align-items:center;justify-content:center;flex-direction:column;gap:14px;z-index:5}
+.lens.on{display:flex}
+.lens canvas{width:min(78vw,320px);height:auto;aspect-ratio:1/1.6;border-radius:18px;background:#15100c;box-shadow:0 0 0 1px #3a3027}
+.lens p{margin:0;color:var(--muted);font-size:14px}
+.lens button{background:#2b231c;color:var(--ink);min-height:44px;padding:0 22px;border-radius:22px}
+</style>
+</head>
+<body>
+<div class="app">
+ <header>
+  <h1>จุดธูปขอหวย</h1>
+  <p class="sub">ตั้งจิตอธิษฐาน แล้วจุดธูป<br>เลขจะค่อยๆ ขึ้นบนตัวธูปตอนที่ไหม้ · จุดได้วันละครั้ง</p>
+ </header>
+ <div class="stage"><canvas id="c" aria-label="กระถางธูปกับธูปสี่เหลี่ยม"></canvas></div>
+ <div class="bar">
+  <button class="light" id="go" type="button">จุดธูป</button>
+  <div class="hint" id="hint"></div>
+  <div class="tools"><button id="reset" type="button">เริ่มใหม่ (เฉพาะตัวอย่าง)</button></div>
+ </div>
+</div>
+<div class="lens" id="lens" role="dialog" aria-label="ส่องเลขบนธูป"><canvas id="lc" width="640" height="1024"></canvas><p>เลขบนธูป</p><button id="lclose" type="button">ปิด</button></div>
+
+<script>
+(function(){
+// ---------- data: the user's 3 daily numbers (sample profile in this preview) ----------
+const NUMS=["146"];   // first of the user's three daily sets
+const BURN_SEC=40/3;             // three times the first preview's 40 s
+const KEY="themuu-incense";
+const today=()=>{const d=new Date();return d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate()};
+const load=()=>{try{return JSON.parse(localStorage.getItem(KEY)||"null")}catch(e){return null}};
+const save=v=>{try{localStorage.setItem(KEY,JSON.stringify(v))}catch(e){}};
+
+// ---------- canvas setup (logical 400 x 660) ----------
+const W=400,H=660,cv=document.getElementById("c"),g=cv.getContext("2d");
+let S=1,OX=0,OY=0,dpr=1;
+function fit(){dpr=Math.min(window.devicePixelRatio||1,3);const r=cv.getBoundingClientRect();
+ cv.width=Math.round(r.width*dpr);cv.height=Math.round(r.height*dpr);
+ S=Math.min(r.width/W,r.height/H);OX=(r.width-W*S)/2;OY=(r.height-H*S)/2;buildPot()}
+window.addEventListener("resize",fit);
+
+// ---------- incense geometry ----------
+const SAND_Y=446, STEM=74, BODY=262, FACE=25, SIDE=9, BURN_MAX=0.93;   // 30% wider than a stock stick
+const sticks=[{x:198,a:0}].map((s,i)=>({...s,num:NUMS[i],p:0,state:"idle",t0:0,flame:0,ember:0}));
+const rad=d=>d*Math.PI/180;
+function toWorld(s,lx,ly){const c=Math.cos(rad(s.a)),n=Math.sin(rad(s.a));return [s.x+lx*c-ly*n,SAND_Y+lx*n+ly*c]}
+const frontY=s=>-(STEM+BODY)+s.p*BODY*BURN_MAX;   // local y of burn front (negative = up)
+
+// ---------- pot (pre-rendered into two layers: back and front) ----------
+let potBack,potFront;
+function layer(){const c=document.createElement("canvas");c.width=Math.round(W*S*dpr);c.height=Math.round(H*S*dpr);const x=c.getContext("2d");x.setTransform(S*dpr,0,0,S*dpr,0,0);return [c,x]}
+function brass(x,x0,x1){const gr=x.createLinearGradient(x0,0,x1,0);
+ [[0,"#2a1c0a"],[.12,"#5e4214"],[.3,"#a87b2e"],[.42,"#f0cf7a"],[.5,"#c99a43"],[.68,"#7d5819"],[.88,"#3b290c"],[1,"#1c1206"]].forEach(([o,c])=>gr.addColorStop(o,c));return gr}
+function rnd(seed){let s=seed;return()=>((s=Math.imul(s^s>>>15,2246822507)^Math.imul(s^s>>>13,3266489909),(s^=s>>>16)>>>0)/4294967296)}
+function buildPot(){
+ const cx=200,ry=27,rx=132;
+ // ---- back layer: table, glow, inner wall, sand, old stems
+ let x;[potBack,x]=layer();
+ // shadow under pot
+ const sh=x.createRadialGradient(200,612,10,200,612,170);sh.addColorStop(0,"rgba(0,0,0,.65)");sh.addColorStop(1,"rgba(0,0,0,0)");
+ x.fillStyle=sh;x.beginPath();x.ellipse(200,612,175,26,0,0,7);x.fill();
+ // inner wall (back half of rim interior)
+ x.fillStyle="#1d1408";x.beginPath();x.ellipse(cx,436,rx-8,ry-4,0,0,7);x.fill();
+ // sand / ash bed
+ const sd=x.createRadialGradient(cx-30,440,10,cx,446,130);sd.addColorStop(0,"#9e978c");sd.addColorStop(.7,"#7c756b");sd.addColorStop(1,"#4a453f");
+ x.fillStyle=sd;x.beginPath();x.ellipse(cx,SAND_Y-2,rx-14,ry-9,0,0,7);x.fill();
+ const r=rnd(7);x.save();x.beginPath();x.ellipse(cx,SAND_Y-2,rx-14,ry-9,0,0,7);x.clip();
+ for(let i=0;i<900;i++){x.fillStyle=r()<.5?"rgba(40,36,32,.25)":"rgba(220,214,204,.18)";x.fillRect(cx-120+r()*240,SAND_Y-20+r()*36,1+r()*1.4,1)}
+ x.restore();
+ // stubs of old incense stems (red bamboo, black tips)
+ const old=[[118,-14,22],[128,8,30],[142,-4,18],[255,10,26],[270,-12,20],[282,4,32],[248,-20,14],[110,16,16],[292,-8,24],[160,22,12],[232,-16,18],[176,-6,20]];
+ old.forEach(([ox,a,l],i)=>{x.save();x.translate(ox,SAND_Y-4+(i%3)*3);x.rotate(rad(a));
+  x.fillStyle="#7d1912";x.fillRect(-1.4,-l,2.8,l);x.fillStyle="#2a1410";x.fillRect(-1.4,-l,2.8,4);x.restore()});
+ // ---- front layer: rim lip + body + band + handles + legs
+ [potFront,x]=layer();
+ // legs
+ [[118,-1],[200,0],[282,1]].forEach(([lx,d])=>{x.fillStyle=brass(x,lx-16,lx+16);x.beginPath();
+  x.moveTo(lx-15,570);x.quadraticCurveTo(lx-14+d*4,592,lx-9+d*8,604);x.lineTo(lx+9+d*8,604);x.quadraticCurveTo(lx+14+d*4,592,lx+15,570);x.fill();
+  x.fillStyle="rgba(0,0,0,.35)";x.fillRect(lx-9+d*8,602,18,2)});
+ // body
+ x.fillStyle=brass(x,52,348);x.beginPath();
+ x.moveTo(cx-rx+6,446);x.bezierCurveTo(cx-rx-22,500,cx-112,560,cx-70,578);x.lineTo(cx+70,578);x.bezierCurveTo(cx+112,560,cx+rx+22,500,cx+rx-6,446);x.closePath();x.fill();
+ // vertical shading on body
+ const vs=x.createLinearGradient(0,446,0,580);vs.addColorStop(0,"rgba(0,0,0,.45)");vs.addColorStop(.25,"rgba(0,0,0,0)");vs.addColorStop(.8,"rgba(0,0,0,.15)");vs.addColorStop(1,"rgba(0,0,0,.55)");
+ x.fillStyle=vs;x.fill();
+ // raised band with scroll pattern
+ x.save();x.beginPath();x.moveTo(cx-rx+6,446);x.bezierCurveTo(cx-rx-22,500,cx-112,560,cx-70,578);x.lineTo(cx+70,578);x.bezierCurveTo(cx+112,560,cx+rx+22,500,cx+rx-6,446);x.closePath();x.clip();
+ x.strokeStyle="rgba(255,226,150,.55)";x.lineWidth=1.2;
+ [480,512].forEach(y=>{x.beginPath();x.ellipse(cx,y-34,rx+8,ry+18,0,.15*Math.PI,.85*Math.PI);x.stroke()});
+ x.strokeStyle="rgba(40,24,6,.55)";[481.5,513.5].forEach(y=>{x.beginPath();x.ellipse(cx,y-34,rx+8,ry+18,0,.15*Math.PI,.85*Math.PI);x.stroke()});
+ for(let k=-5;k<=5;k++){const px=cx+k*21,py=497+Math.abs(k)*k*k*.06/ (Math.abs(k)||1) - Math.pow(Math.abs(k),2)*0.55;
+  x.strokeStyle="rgba(255,226,150,.5)";x.lineWidth=1.3;x.beginPath();x.arc(px-4,py,5,Math.PI*.2,Math.PI*1.6);x.stroke();
+  x.beginPath();x.arc(px+5,py,5,Math.PI*1.2,Math.PI*2.6);x.stroke();
+  x.strokeStyle="rgba(40,24,6,.45)";x.beginPath();x.arc(px-4,py+1,5,Math.PI*.2,Math.PI*1.6);x.stroke()}
+ // centre medallion with 福
+ x.fillStyle="rgba(30,18,4,.35)";x.beginPath();x.arc(cx,530,19,0,7);x.fill();
+ x.strokeStyle="rgba(255,226,150,.6)";x.lineWidth=1.5;x.beginPath();x.arc(cx,529,18,0,7);x.stroke();
+ x.fillStyle="rgba(255,220,140,.75)";x.font="bold 20px 'Noto Serif CJK SC','Songti SC',serif";x.textAlign="center";x.textBaseline="middle";x.fillText("福",cx,530);
+ x.restore();
+ // ring handles (lion-head style)
+ [[cx-rx-8,474,-1],[cx+rx+8,474,1]].forEach(([hx,hy,d])=>{
+  x.fillStyle=brass(x,hx-12,hx+12);x.beginPath();x.ellipse(hx-d*4,hy-10,11,9,0,0,7);x.fill();
+  x.fillStyle="rgba(20,12,4,.6)";x.beginPath();x.arc(hx-d*7,hy-12,1.6,0,7);x.arc(hx-d*1,hy-12,1.6,0,7);x.fill();
+  x.lineWidth=5;x.strokeStyle=brass(x,hx-16,hx+16);x.beginPath();x.ellipse(hx,hy+8,10,13,0,0,7);x.stroke();
+  x.lineWidth=1;x.strokeStyle="rgba(255,230,160,.5)";x.beginPath();x.ellipse(hx-1,hy+7,10,13,0,Math.PI*1.1,Math.PI*1.7);x.stroke()});
+ // rim lip (front half), thick and polished
+ x.lineWidth=13;x.strokeStyle=brass(x,cx-rx-8,cx+rx+8);x.beginPath();x.ellipse(cx,438,rx,ry,0,0,Math.PI);x.stroke();
+ x.lineWidth=1.5;x.strokeStyle="rgba(255,236,170,.75)";x.beginPath();x.ellipse(cx,433,rx-2,ry-2,0,.08*Math.PI,.92*Math.PI);x.stroke();
+ x.strokeStyle="rgba(0,0,0,.5)";x.beginPath();x.ellipse(cx,444,rx+2,ry+2,0,.05*Math.PI,.95*Math.PI);x.stroke();
+ // rim back half (thinner, behind sticks it does not matter - drawn on back layer)
+ const bx=potBack.getContext("2d");bx.lineWidth=12;bx.strokeStyle=brass(bx,cx-rx-8,cx+rx+8);bx.beginPath();bx.ellipse(cx,438,rx,ry,0,Math.PI,Math.PI*2);bx.stroke();
+ bx.lineWidth=1.2;bx.strokeStyle="rgba(255,236,170,.55)";bx.beginPath();bx.ellipse(cx,433,rx-2,ry-2,0,Math.PI*1.08,Math.PI*1.92);bx.stroke();
+}
+
+// ---------- draw one stick in its local frame (origin = where it enters the sand) ----------
+function drawStick(x,s,time,detail){
+ const top=-(STEM+BODY), f=frontY(s), lit=s.state!=="idle";
+ // stem (red-dyed bamboo)
+ x.fillStyle="#7a1710";x.fillRect(-2.2,-STEM-2,4.4,STEM+8);
+ x.fillStyle="rgba(255,140,110,.25)";x.fillRect(-2.2,-STEM-2,1.2,STEM+8);
+ // unburnt body: front face, side face, top face
+ const yb=lit?f:top;
+ const fg=x.createLinearGradient(-FACE/2,0,FACE/2,0);fg.addColorStop(0,"#8e0d12");fg.addColorStop(.35,"#d0232a");fg.addColorStop(.55,"#c01a20");fg.addColorStop(1,"#930f14");
+ x.fillStyle=fg;x.fillRect(-FACE/2,yb,FACE,-STEM-yb);
+ x.fillStyle="#5e080c";x.beginPath();x.moveTo(FACE/2,yb);x.lineTo(FACE/2+SIDE,yb-SIDE*.6);x.lineTo(FACE/2+SIDE,-STEM-SIDE*.6);x.lineTo(FACE/2,-STEM);x.closePath();x.fill();
+ // fine powder texture on the body
+ const r=rnd(s.x|0);x.fillStyle="rgba(255,190,170,.12)";for(let i=0;i<70;i++){const yy=top+r()*BODY;if(yy>yb)x.fillRect(-FACE/2+r()*FACE,yy,1,1)}
+ // gold band where body meets stem
+ x.fillStyle="#d9a441";x.fillRect(-FACE/2,-STEM-9,FACE,3);x.fillStyle="#8a6420";x.fillRect(FACE/2,-STEM-9,SIDE,2);
+ if(!lit){x.fillStyle="#a8141a";x.beginPath();x.moveTo(-FACE/2,top);x.lineTo(-FACE/2+SIDE,top-SIDE*.6);x.lineTo(FACE/2+SIDE,top-SIDE*.6);x.lineTo(FACE/2,top);x.closePath();x.fill();return}
+ // ash column (keeps its square shape) with the numbers showing through
+ const ag=x.createLinearGradient(-FACE/2,0,FACE/2,0);ag.addColorStop(0,"#77726c");ag.addColorStop(.4,"#bdb7ae");ag.addColorStop(1,"#8c867f");
+ x.fillStyle=ag;x.fillRect(-FACE/2+.5,top,FACE-1,f-top);
+ x.fillStyle="#77726c";x.beginPath();x.moveTo(FACE/2-.5,f);x.lineTo(FACE/2+SIDE-1,f-SIDE*.6);x.lineTo(FACE/2+SIDE-1,top-SIDE*.6);x.lineTo(FACE/2-.5,top);x.closePath();x.fill();
+ x.fillStyle="#bdb7af";x.beginPath();x.moveTo(-FACE/2+.5,top);x.lineTo(-FACE/2+SIDE,top-SIDE*.6);x.lineTo(FACE/2+SIDE-1,top-SIDE*.6);x.lineTo(FACE/2-.5,top);x.closePath();x.fill();
+ // hairline cracks in the ash
+ const rc=rnd((s.x|0)+3);x.strokeStyle="rgba(70,64,58,.35)";x.lineWidth=.6;
+ for(let i=0;i<9;i++){const yy=top+rc()*(f-top);x.beginPath();x.moveTo(-FACE/2+1,yy);x.lineTo(FACE/2-1,yy+(rc()-.5)*3);x.stroke()}
+ // digits: one per third of the burnable length, revealed as the front passes
+ x.save();x.beginPath();x.rect(-FACE/2,top,FACE+SIDE,f-top);x.clip();
+ x.font="700 22px Georgia,'Times New Roman',serif";x.textAlign="center";x.textBaseline="middle";
+ for(let k=0;k<3;k++){const cy=top+BODY*BURN_MAX*(k+.5)/3;
+  x.fillStyle="rgba(255,255,255,.35)";x.fillText(s.num[k],.6,cy+.8);
+  x.fillStyle="#1f1a17";x.fillText(s.num[k],0,cy)}
+ x.restore();
+ // glowing ember at the burn front
+ if(s.ember>0){const fl=.75+.25*Math.sin(time*13+s.x)+.1*Math.sin(time*31+s.x*2);
+  x.save();x.globalCompositeOperation="lighter";
+  const eg=x.createRadialGradient(0,f,0,0,f,16);eg.addColorStop(0,`rgba(255,170,60,${.55*s.ember*fl})`);eg.addColorStop(1,"rgba(255,80,20,0)");
+  x.fillStyle=eg;x.fillRect(-18,f-18,36,36);x.restore();
+  const bg=x.createLinearGradient(0,f-4,0,f+3);bg.addColorStop(0,`rgba(90,40,30,${s.ember})`);bg.addColorStop(.45,`rgba(255,${150+60*fl|0},70,${s.ember})`);bg.addColorStop(1,`rgba(170,20,10,${s.ember})`);
+  x.fillStyle=bg;x.fillRect(-FACE/2,f-4,FACE,7);
+  x.fillStyle=`rgba(255,120,40,${.8*s.ember})`;x.beginPath();x.moveTo(FACE/2,f+3);x.lineTo(FACE/2+SIDE,f+3-SIDE*.6);x.lineTo(FACE/2+SIDE,f-4-SIDE*.6);x.lineTo(FACE/2,f-4);x.closePath();x.fill()}
+ // match flame while lighting
+ if(s.flame>0){const fy=top-2,h=34*s.flame,wv=Math.sin(time*18+s.x)*2;
+  x.save();x.globalCompositeOperation="lighter";
+  const gl=x.createRadialGradient(0,fy-h*.4,0,0,fy-h*.4,h*1.4);gl.addColorStop(0,`rgba(255,180,80,${.35*s.flame})`);gl.addColorStop(1,"rgba(255,120,40,0)");
+  x.fillStyle=gl;x.fillRect(-h*1.4,fy-h*1.8,h*2.8,h*2.8);
+  const fl=x.createLinearGradient(0,fy,0,fy-h);fl.addColorStop(0,"rgba(120,160,255,.9)");fl.addColorStop(.2,"rgba(255,220,120,.95)");fl.addColorStop(.7,"rgba(255,140,40,.8)");fl.addColorStop(1,"rgba(255,90,20,0)");
+  x.fillStyle=fl;x.beginPath();x.moveTo(-7,fy);x.bezierCurveTo(-9,fy-h*.45,wv-2,fy-h*.75,wv,fy-h);x.bezierCurveTo(wv+2,fy-h*.75,9,fy-h*.45,7,fy);x.closePath();x.fill();x.restore()}
+}
+
+// ---------- smoke ----------
+const puffs=[];const sprite=document.createElement("canvas");sprite.width=sprite.height=64;
+(function(){const x=sprite.getContext("2d"),gr=x.createRadialGradient(32,32,0,32,32,32);gr.addColorStop(0,"rgba(225,220,212,1)");gr.addColorStop(.5,"rgba(200,196,190,.45)");gr.addColorStop(1,"rgba(180,176,170,0)");x.fillStyle=gr;x.fillRect(0,0,64,64)})();
+function emit(px,py,big){puffs.push({x:px+(Math.random()-.5)*1.5,y:py,vx:(Math.random()-.5)*4,vy:-(26+Math.random()*14)*(big?1.2:1),r:big?4:1.1,gr:big?12:3.2+Math.random()*3.5,a:big?.16:.2+Math.random()*.08,life:0,max:big?2.2:4.2+Math.random()*1.6,ph:Math.random()*6.28})}
+function stepSmoke(dt,time){for(let i=puffs.length-1;i>=0;i--){const p=puffs[i];p.life+=dt;if(p.life>p.max){puffs.splice(i,1);continue}
+ const k=p.life/p.max;p.vx+=(Math.sin(time*1.1+p.y*.035)*16+Math.sin(time*2.3+p.ph)*6)*dt*(.4+k);p.vx*=.985;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy*=.995;p.r+=p.gr*dt*(1-k*.4)}}
+function drawSmoke(x){x.save();x.globalCompositeOperation="screen";for(const p of puffs){const k=p.life/p.max,a=p.a*(k<.08?k/.08:1-k);
+ x.globalAlpha=Math.max(0,a);x.drawImage(sprite,p.x-p.r*1.6,p.y-p.r*1.6,p.r*3.2,p.r*3.2)}x.restore()}
+
+// ---------- state & flow ----------
+let speed=1,last=performance.now(),emitAcc=0;
+const go=document.getElementById("go"),hint=document.getElementById("hint");
+function setDone(fully){sticks.forEach(s=>{s.state="done";s.p=1;s.ember=0;s.flame=0});
+ go.disabled=true;go.textContent="จุดแล้ววันนี้";if(fully)tick()}
+function tick(){const now=new Date(),mid=new Date(now);mid.setHours(24,0,0,0);const ms=mid-now,h=ms/36e5|0,m=(ms/6e4|0)%60;
+ hint.textContent=`แตะธูปเพื่อส่องเลข · จุดได้อีกครั้งในอีก ${h} ชม. ${m} นาที`}
+function light(){if(go.disabled)return;go.disabled=true;go.textContent="กำลังจุด...";hint.textContent="ตั้งจิตอธิษฐานขณะธูปไหม้";
+ const t=performance.now()/1000;sticks.forEach((s,i)=>{s.state="lighting";s.t0=t+i*.75})}
+go.addEventListener("click",light);
+document.getElementById("reset").addEventListener("click",()=>{save(null);puffs.length=0;sticks.forEach(s=>{s.state="idle";s.p=0;s.flame=0;s.ember=0});
+ go.disabled=false;go.textContent="จุดธูป";hint.textContent=""});
+
+function update(dt,t){
+ for(const s of sticks){
+  if(s.state==="lighting"&&t>=s.t0){const k=t-s.t0;               // flame 1.6 s, then it dies down to an ember
+   s.flame=k<.25?k/.25:k<1.4?1:Math.max(0,1-(k-1.4)/.25);s.ember=Math.min(1,Math.max(0,(k-.9)/.6));
+   if(k>1.65){s.state="burning";s.flame=0;const [px,py]=toWorld(s,0,frontY(s));for(let n=0;n<3;n++)emit(px,py,true)}}
+  if(s.state==="burning"){s.p=Math.min(1,s.p+dt*speed/BURN_SEC);
+   if(s.p>=1){s.state="cooling"}}
+  if(s.state==="cooling"){s.ember=Math.max(0,s.ember-dt*.6);if(s.ember===0)s.state="done"}
+ }
+ emitAcc+=dt;const every=.022;
+ while(emitAcc>every){emitAcc-=every;for(const s of sticks)if(s.ember>.05&&(s.state==="burning"||s.state==="cooling"||s.state==="lighting")){const [px,py]=toWorld(s,(Math.random()-.5)*4,frontY(s)-4);if(Math.random()<s.ember)emit(px,py,false)}}
+ stepSmoke(dt,t);
+ if(go.textContent==="กำลังจุด..."&&sticks.every(s=>s.state==="done")){save({date:today(),done:true});setDone(true)}
+}
+function render(t){const x=g;x.setTransform(1,0,0,1,0,0);x.clearRect(0,0,cv.width,cv.height);x.fillStyle="#0f0b08";x.fillRect(0,0,cv.width,cv.height);
+ // backdrop and table, full width of the screen
+ x.setTransform(S*dpr,0,0,S*dpr,OX*dpr,OY*dpr);const L=-OX/S,R=(cv.width/dpr-OX)/S,T=-OY/S,B=(cv.height/dpr-OY)/S;
+ const bg=x.createRadialGradient(200,300,20,200,300,460);bg.addColorStop(0,"#3a120c");bg.addColorStop(.5,"#1c0d08");bg.addColorStop(1,"#0f0b08");
+ x.fillStyle=bg;x.fillRect(L,T,R-L,B-T);
+ const tb=x.createLinearGradient(0,590,0,H+40);tb.addColorStop(0,"#3b2414");tb.addColorStop(1,"#140b06");
+ x.fillStyle=tb;x.fillRect(L,590,R-L,B-590);x.fillStyle="rgba(255,190,120,.07)";x.fillRect(L,590,R-L,1.5);
+ x.setTransform(dpr,0,0,dpr,OX*dpr,OY*dpr);
+ if(potBack){x.drawImage(potBack,0,0,W*S,H*S)}
+ x.setTransform(S*dpr,0,0,S*dpr,OX*dpr,OY*dpr);
+ // warm light cast by embers
+ const glow=sticks.reduce((a,s)=>a+s.ember+s.flame*1.5,0);
+ if(glow>0){x.save();x.globalCompositeOperation="lighter";const lg=x.createRadialGradient(200,200,10,200,260,260);lg.addColorStop(0,`rgba(255,120,40,${.05*glow})`);lg.addColorStop(1,"rgba(255,80,20,0)");x.fillStyle=lg;x.fillRect(0,0,W,H);x.restore()}
+ for(const s of sticks){x.save();x.translate(s.x,SAND_Y);x.rotate(rad(s.a));drawStick(x,s,t);x.restore()}
+ x.setTransform(dpr,0,0,dpr,OX*dpr,OY*dpr);if(potFront)x.drawImage(potFront,0,0,W*S,H*S);
+ x.setTransform(S*dpr,0,0,S*dpr,OX*dpr,OY*dpr);drawSmoke(x);
+}
+function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;const t=now/1000;update(dt,t);render(t);requestAnimationFrame(loop)}
+
+// ---------- lens: tap a stick to read its numbers up close ----------
+const lens=document.getElementById("lens"),lc=document.getElementById("lc"),lx=lc.getContext("2d");
+cv.addEventListener("click",e=>{const r=cv.getBoundingClientRect(),mx=(e.clientX-r.left-OX)/S,my=(e.clientY-r.top-OY)/S;
+ let best=null,bd=40;for(const s of sticks){if(s.p<.2)continue;const [sx]=toWorld(s,0,(my-SAND_Y)),d=Math.abs(mx-sx);if(d<bd&&my<SAND_Y){bd=d;best=s}}
+ if(!best)return;lx.setTransform(1,0,0,1,0,0);lx.fillStyle="#15100c";lx.fillRect(0,0,640,1024);
+ const sc=3.2;lx.setTransform(sc,0,0,sc,320-SIDE*sc/2,40+(STEM+BODY)*sc);
+ const keepE=best.ember,keepF=best.flame;best.flame=0;drawStick(lx,best,performance.now()/1000);best.flame=keepF;best.ember=keepE;
+ lens.classList.add("on")});
+document.getElementById("lclose").addEventListener("click",()=>lens.classList.remove("on"));
+lens.addEventListener("click",e=>{if(e.target===lens)lens.classList.remove("on")});
+
+// ---------- start ----------
+fit();
+const st=load();if(st&&st.date===today()&&st.done)setDone(true);
+setInterval(()=>{if(go.disabled&&go.textContent==="จุดแล้ววันนี้")tick()},30000);
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
