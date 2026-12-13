@@ -1,8 +1,8 @@
 # The Muu (web)
 
-เวอร์ชันเปิดผ่านเบราว์เซอร์ของแอป The Muu
+หน้าเว็บของแอป The Muu แบบล็อกรหัสผ่าน เปิดได้เฉพาะคนที่มีรหัส
 
-- หน้าหลัก: https://thananchonc-glitch.github.io/The-Muu-web/
-- ตัวอย่างจุดธูป: https://thananchonc-glitch.github.io/The-Muu-web/incense-demo.html
+- https://thananchonc-glitch.github.io/The-Muu-web/
 
-โค้ดแอป Android อยู่ใน repo The-Muu (Private) ไฟล์ index.html ที่นี่คัดลอกมาจาก web/ ใน repo นั้น
+ไฟล์ในนี้เป็นเนื้อหาที่เข้ารหัสแล้ว (AES-256-GCM) อ่านไม่ได้ถ้าไม่มีรหัสผ่าน
+โค้ดต้นฉบับอยู่ใน repo The-Muu (Private) สร้างไฟล์ใหม่ด้วย `tools/encrypt_page.py` ใน repo นั้น
